@@ -252,4 +252,175 @@
             method: "POST",
             body: JSON.stringify(body)
           });
-          state.tasksByList
+          state.tasksByList[state.selectedListId] = (state.tasksByList[state.selectedListId] || []).concat(created);
+          renderTasks();
+          $("titleInput").value = "";
+          $("notesInput").value = "";
+          $("dueInput").value = "";
+          toast("할 일을 추가했습니다.");
+        } catch (e) {
+          toast(e.message);
+        }
+        return;
+      }
+
+      // 체험 모드: 브라우저 안에서만 저장
+      state.tasksByList[state.selectedListId].push({
+        id: "d" + Date.now(),
+        title,
+        notes,
+        due: due ? due + "T00:00:00.000Z" : "",
+        status: "needsAction"
+      });
+      renderTasks();
+      $("titleInput").value = "";
+      $("notesInput").value = "";
+      $("dueInput").value = "";
+    }
+
+    async function toggleTask(task) {
+      const next = task.status === "completed" ? "needsAction" : "completed";
+      if (state.mode === "google") {
+        try {
+          await apiFetch("/lists/" + encodeURIComponent(state.selectedListId) + "/tasks/" + encodeURIComponent(task.id), {
+            method: "PATCH",
+            body: JSON.stringify({ status: next })
+          });
+          task.status = next;
+          renderTasks();
+        } catch (e) {
+          toast(e.message);
+          renderTasks();
+        }
+        return;
+      }
+      task.status = next;
+      renderTasks();
+    }
+
+    async function deleteTask(task) {
+      if (state.mode === "google") {
+        try {
+          await apiFetch("/lists/" + encodeURIComponent(state.selectedListId) + "/tasks/" + encodeURIComponent(task.id), {
+            method: "DELETE"
+          });
+        } catch (e) {
+          toast(e.message);
+          return;
+        }
+      }
+      state.tasksByList[state.selectedListId] = (state.tasksByList[state.selectedListId] || []).filter((t) => t.id !== task.id);
+      renderTasks();
+    }
+
+    let tokenClient = null;
+    let tokenClientId = "";
+
+    function currentClientId() {
+      const typed = $("clientIdInput").value.trim();
+      return typed || DEFAULT_CLIENT_ID || "";
+    }
+
+    function saveClientId() {
+      const id = currentClientId();
+      if (!id) {
+        toast("OAuth 클라이언트 ID를 입력해 주세요.");
+        return;
+      }
+      localStorage.setItem(KEY, id);
+      toast("클라이언트 ID를 저장했습니다.");
+    }
+
+    function signIn() {
+      const id = currentClientId();
+      if (!id) {
+        toast("OAuth 클라이언트 ID를 먼저 입력해 주세요.");
+        $("clientIdInput").focus();
+        return;
+      }
+      if (!window.google || !google.accounts || !google.accounts.oauth2) {
+        toast("Google 로그인 스크립트를 불러오는 중입니다. 잠시 후 다시 눌러 주세요.");
+        return;
+      }
+      if (!tokenClient || tokenClientId !== id) {
+        tokenClientId = id;
+        tokenClient = google.accounts.oauth2.initTokenClient({
+          client_id: id,
+          scope: SCOPE,
+          callback: (resp) => {
+            if (resp.error) {
+              toast("로그인 실패: " + resp.error);
+              return;
+            }
+            state.accessToken = resp.access_token;
+            state.mode = "google";
+            updateHeader();
+            loadGoogleData();
+          }
+        });
+      }
+      tokenClient.requestAccessToken({ prompt: "" });
+    }
+
+    function signOut() {
+      const token = state.accessToken;
+      state.accessToken = null;
+      state.mode = "demo";
+      if (token && window.google && google.accounts && google.accounts.oauth2) {
+        google.accounts.oauth2.revoke(token, () => {});
+      }
+      state.lists = [{ id: "demo", title: "내 할 일 (체험용)" }];
+      state.selectedListId = "demo";
+      state.tasksByList.demo = [
+        { id: "d1", title: "상단에 OAuth 클라이언트 ID 붙여넣기", notes: "", due: "", status: "needsAction" },
+        { id: "d2", title: "Google 로그인 눌러 연동 확인하기", notes: "", due: "", status: "needsAction" }
+      ];
+      updateHeader();
+      renderLists();
+      renderTasks();
+      toast("로그아웃했습니다.");
+    }
+
+    function init() {
+      const saved = DEFAULT_CLIENT_ID || localStorage.getItem(KEY) || "";
+      if (saved) $("clientIdInput").value = saved;
+
+      $("addForm").addEventListener("submit", addTask);
+      $("saveIdBtn").addEventListener("click", saveClientId);
+      $("signInBtn").addEventListener("click", signIn);
+      $("signOutBtn").addEventListener("click", signOut);
+      $("toggleSettingsBtn").addEventListener("click", () => {
+        $("settingsPanel").classList.toggle("hidden");
+      });
+      $("refreshBtn").addEventListener("click", () => {
+        if (state.mode === "google") {
+          loadGoogleData();
+        } else {
+          renderTasks();
+          toast("체험 모드 목록을 새로 그렸습니다.");
+        }
+      });
+      $("listSelect").addEventListener("change", (e) => {
+        state.selectedListId = e.target.value;
+        if (state.mode === "google") {
+          loadTasks();
+        } else {
+          renderTasks();
+        }
+      });
+      document.querySelectorAll(".filter-btn").forEach((b) => {
+        b.addEventListener("click", () => {
+          state.filter = b.dataset.filter;
+          renderTasks();
+        });
+      });
+
+      updateHeader();
+      renderLists();
+      renderTasks();
+    }
+
+    init();
+  </script>
+</body>
+</html>
